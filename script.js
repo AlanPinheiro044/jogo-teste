@@ -1,209 +1,258 @@
-const canvas = document.getElementById('gameCanvas');
-const ctx = canvas.getContext('2d');
+// Configuração da Cena 3D, Câmera e Renderizador
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0c10);
+scene.fog = new THREE.Fog(0x0b0c10, 15, 65); // Neblina no horizonte
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 4.5, 7);
+camera.lookAt(0, 1, -5);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+// Iluminação
+const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+scene.add(ambientLight);
+
+const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+dirLight.position.set(5, 15, 10);
+scene.add(dirLight);
+
+// Chão e Trilhos (3 pistas)
+const groundGeo = new THREE.PlaneGeometry(12, 200);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x1f2833 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.z = -80;
+scene.add(ground);
+
+// Linhas divisórias das pistas
+const lanePositions = [-2.5, 0, 2.5];
+[-1.25, 1.25].forEach(xPos => {
+  const lineGeo = new THREE.PlaneGeometry(0.15, 200);
+  const lineMat = new THREE.MeshBasicMaterial({ color: 0x45a29e });
+  const line = new THREE.Mesh(lineGeo, lineMat);
+  line.rotation.x = -Math.PI / 2;
+  line.position.set(xPos, 0.01, -80);
+  scene.add(line);
+});
+
+// Jogador
+const playerGeo = new THREE.BoxGeometry(1, 1.6, 1);
+const playerMat = new THREE.MeshStandardMaterial({ color: 0x66fcf1 });
+const player = new THREE.Mesh(playerGeo, playerMat);
+player.position.set(0, 0.8, 0);
+scene.add(player);
+
+// Variáveis de Estado
+let gameRunning = false;
+let currentLane = 1; // 0 = esquerda, 1 = meio, 2 = direita
+let velocityY = 0;
+let isJumping = false;
+const gravity = -0.025;
+let speed = 0.4;
+let score = 0;
+let coins = 0;
+
+let obstacles = [];
+let coinItems = [];
+let spawnTimer = 0;
+
+// Elementos de Interface
 const overlay = document.getElementById('overlay');
 const startBtn = document.getElementById('startBtn');
 const scoreEl = document.getElementById('score');
-const highScoreEl = document.getElementById('highScore');
+const coinsEl = document.getElementById('coins');
 const titleEl = document.getElementById('title');
 const instructionsEl = document.getElementById('instructions');
 
-// Ajusta resolução interna do canvas
-function resizeCanvas() {
-  canvas.width = canvas.parentElement.clientWidth;
-  canvas.height = canvas.parentElement.clientHeight;
+// Controles
+function moveLeft() {
+  if (currentLane > 0) currentLane--;
 }
-resizeCanvas();
-window.addEventListener('resize', resizeCanvas);
 
-// Variáveis do jogo
-let gameRunning = false;
-let score = 0;
-let highScore = localStorage.getItem('meteoroRecorde') || 0;
-highScoreEl.textContent = highScore;
+function moveRight() {
+  if (currentLane < 2) currentLane++;
+}
 
-const player = {
-  width: 40,
-  height: 40,
-  x: 0,
-  y: 0,
-  speed: 6,
-  dx: 0
-};
+function jump() {
+  if (!isJumping && gameRunning) {
+    velocityY = 0.42;
+    isJumping = true;
+  }
+}
 
-let obstacles = [];
-let particles = [];
-let spawnTimer = 0;
-let difficulty = 1;
-
-// Controles de Teclado
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') player.dx = -player.speed;
-  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') player.dx = player.speed;
+  if (!gameRunning) return;
+  if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') moveLeft();
+  if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') moveRight();
+  if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') jump();
 });
 
-document.addEventListener('keyup', (e) => {
-  if (
-    e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A' ||
-    e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D'
-  ) {
-    player.dx = 0;
+// Controles Touch (Deslizar o dedo no celular)
+let touchStartX = 0;
+let touchStartY = 0;
+
+document.addEventListener('touchstart', (e) => {
+  touchStartX = e.touches[0].clientX;
+  touchStartY = e.touches[0].clientY;
+});
+
+document.addEventListener('touchend', (e) => {
+  if (!gameRunning) return;
+  const dx = e.changedTouches[0].clientX - touchStartX;
+  const dy = e.changedTouches[0].clientY - touchStartY;
+
+  if (Math.abs(dx) > Math.abs(dy)) {
+    if (dx > 30) moveRight();
+    else if (dx < -30) moveLeft();
+  } else {
+    if (dy < -30) jump();
   }
 });
 
-// Controles de Toque (Celular)
-canvas.addEventListener('touchstart', (e) => {
-  e.preventDefault();
-  const touchX = e.touches[0].clientX;
-  const screenMiddle = window.innerWidth / 2;
-  player.dx = touchX < screenMiddle ? -player.speed : player.speed;
-}, { passive: false });
+// Criar Obstáculos (Trens/Barreiras) e Moedas
+function spawnRow() {
+  const safeLane = Math.floor(Math.random() * 3);
 
-canvas.addEventListener('touchend', () => {
-  player.dx = 0;
-});
+  for (let i = 0; i < 3; i++) {
+    if (i === safeLane) {
+      // Chance de colocar moeda na pista livre
+      if (Math.random() > 0.3) {
+        const coinGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.15, 16);
+        const coinMat = new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xaa7700 });
+        const coin = new THREE.Mesh(coinGeo, coinMat);
+        coin.rotation.x = Math.PI / 2;
+        coin.position.set(lanePositions[i], 1, -60);
+        scene.add(coin);
+        coinItems.push(coin);
+      }
+    } else if (Math.random() > 0.35) {
+      // Cria um bloco/trem obstáculo
+      const isTrain = Math.random() > 0.5;
+      const height = isTrain ? 2.4 : 1.1;
+      const obsGeo = new THREE.BoxGeometry(1.7, height, isTrain ? 5 : 1.2);
+      const obsMat = new THREE.MeshStandardMaterial({ color: isTrain ? 0xff4c4c : 0xff9f1c });
+      const obs = new THREE.Mesh(obsGeo, obsMat);
+      obs.position.set(lanePositions[i], height / 2, -60);
+      obs.userData = { height };
+      scene.add(obs);
+      obstacles.push(obs);
+    }
+  }
+}
 
 function resetGame() {
-  player.x = canvas.width / 2 - player.width / 2;
-  player.y = canvas.height - player.height - 20;
-  player.dx = 0;
+  obstacles.forEach(o => scene.remove(o));
+  coinItems.forEach(c => scene.remove(c));
   obstacles = [];
-  particles = [];
+  coinItems = [];
+
+  currentLane = 1;
+  player.position.set(0, 0.8, 0);
+  velocityY = 0;
+  isJumping = false;
+  speed = 0.4;
   score = 0;
-  difficulty = 1;
+  coins = 0;
   spawnTimer = 0;
-  scoreEl.textContent = score;
-}
 
-function spawnObstacle() {
-  const size = Math.random() * 25 + 20;
-  const x = Math.random() * (canvas.width - size);
-  const speed = (Math.random() * 2.5 + 3) * difficulty;
-  obstacles.push({ x, y: -size, size, speed });
-}
-
-function createExplosion(x, y, color) {
-  for (let i = 0; i < 20; i++) {
-    particles.push({
-      x,
-      y,
-      vx: (Math.random() - 0.5) * 8,
-      vy: (Math.random() - 0.5) * 8,
-      alpha: 1,
-      color
-    });
-  }
-}
-
-function update() {
-  if (!gameRunning) return;
-
-  // Move jogador
-  player.x += player.dx;
-  if (player.x < 0) player.x = 0;
-  if (player.x + player.width > canvas.width) player.x = canvas.width - player.width;
-
-  // Gera meteoros
-  spawnTimer++;
-  const spawnRate = Math.max(18, Math.floor(45 - difficulty * 4));
-  if (spawnTimer >= spawnRate) {
-    spawnObstacle();
-    spawnTimer = 0;
-  }
-
-  // Atualiza meteoros
-  for (let i = obstacles.length - 1; i >= 0; i--) {
-    const obs = obstacles[i];
-    obs.y += obs.speed;
-
-    // Colisão
-    const margin = 5;
-    if (
-      player.x + margin < obs.x + obs.size - margin &&
-      player.x + player.width - margin > obs.x + margin &&
-      player.y + margin < obs.y + obs.size - margin &&
-      player.y + player.height - margin > obs.y + margin
-    ) {
-      gameOver();
-      return;
-    }
-
-    // Saiu da tela (ganha ponto)
-    if (obs.y > canvas.height) {
-      obstacles.splice(i, 1);
-      score++;
-      scoreEl.textContent = score;
-      if (score % 10 === 0) difficulty += 0.15;
-    }
-  }
-
-  // Atualiza partículas
-  for (let i = particles.length - 1; i >= 0; i--) {
-    const p = particles[i];
-    p.x += p.vx;
-    p.y += p.vy;
-    p.alpha -= 0.03;
-    if (p.alpha <= 0) particles.splice(i, 1);
-  }
-}
-
-function draw() {
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-  // Desenha jogador
-  if (gameRunning) {
-    ctx.fillStyle = '#58a6ff';
-    ctx.shadowColor = '#58a6ff';
-    ctx.shadowBlur = 12;
-    ctx.beginPath();
-    ctx.moveTo(player.x + player.width / 2, player.y);
-    ctx.lineTo(player.x + player.width, player.y + player.height);
-    ctx.lineTo(player.x, player.y + player.height);
-    ctx.closePath();
-    ctx.fill();
-    ctx.shadowBlur = 0;
-  }
-
-  // Desenha meteoros
-  ctx.fillStyle = '#ff7b72';
-  ctx.shadowColor = '#ff7b72';
-  ctx.shadowBlur = 10;
-  for (const obs of obstacles) {
-    ctx.beginPath();
-    ctx.arc(obs.x + obs.size / 2, obs.y + obs.size / 2, obs.size / 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.shadowBlur = 0;
-
-  // Desenha partículas
-  for (const p of particles) {
-    ctx.globalAlpha = p.alpha;
-    ctx.fillStyle = p.color;
-    ctx.fillRect(p.x, p.y, 4, 4);
-  }
-  ctx.globalAlpha = 1;
-}
-
-function gameLoop() {
-  update();
-  draw();
-  requestAnimationFrame(gameLoop);
+  scoreEl.textContent = '0';
+  coinsEl.textContent = '0';
 }
 
 function gameOver() {
   gameRunning = false;
-  createExplosion(player.x + player.width / 2, player.y + player.height / 2, '#58a6ff');
-
-  if (score > highScore) {
-    highScore = score;
-    localStorage.setItem('meteoroRecorde', highScore);
-    highScoreEl.textContent = highScore;
-  }
-
-  titleEl.textContent = 'FIM DE JOGO!';
-  instructionsEl.innerHTML = `Você fez <b>${score}</b> pontos.<br>Tente bater seu recorde!`;
-  startBtn.textContent = 'JOGAR DE NOVO';
+  titleEl.textContent = 'BATEU!';
+  instructionsEl.innerHTML = `Distância: <b>${Math.floor(score)}m</b> | Moedas: <b>${coins}</b>`;
+  startBtn.textContent = 'JOGAR NOVAMENTE';
   overlay.style.display = 'flex';
 }
+
+// Loop Principal
+function animate() {
+  requestAnimationFrame(animate);
+
+  if (gameRunning) {
+    // Movimento suave entre pistas
+    const targetX = lanePositions[currentLane];
+    player.position.x += (targetX - player.position.x) * 0.2;
+
+    // Física do Pulo
+    if (isJumping) {
+      player.position.y += velocityY;
+      velocityY += gravity;
+      if (player.position.y <= 0.8) {
+        player.position.y = 0.8;
+        isJumping = false;
+        velocityY = 0;
+      }
+    }
+
+    // Aumenta pontuação e velocidade gradualmente
+    score += speed * 0.5;
+    speed += 0.0001;
+    scoreEl.textContent = Math.floor(score);
+
+    // Gera novas fileiras
+    spawnTimer += speed;
+    if (spawnTimer > 14) {
+      spawnRow();
+      spawnTimer = 0;
+    }
+
+    // Atualiza e checa colisão com Obstáculos
+    const playerBox = new THREE.Box3().setFromObject(player);
+    // Reduz um pouco a caixa de colisão para não ser injusto
+    playerBox.expandByScalar(-0.15);
+
+    for (let i = obstacles.length - 1; i >= 0; i--) {
+      const obs = obstacles[i];
+      obs.position.z += speed;
+
+      const obsBox = new THREE.Box3().setFromObject(obs);
+      if (playerBox.intersectsBox(obsBox)) {
+        gameOver();
+      }
+
+      if (obs.position.z > 12) {
+        scene.remove(obs);
+        obstacles.splice(i, 1);
+      }
+    }
+
+    // Atualiza e checa coleta de Moedas
+    for (let i = coinItems.length - 1; i >= 0; i--) {
+      const coin = coinItems[i];
+      coin.position.z += speed;
+      coin.rotation.z += 0.08;
+
+      const coinBox = new THREE.Box3().setFromObject(coin);
+      if (playerBox.intersectsBox(coinBox)) {
+        coins++;
+        coinsEl.textContent = coins;
+        scene.remove(coin);
+        coinItems.splice(i, 1);
+        continue;
+      }
+
+      if (coin.position.z > 12) {
+        scene.remove(coin);
+        coinItems.splice(i, 1);
+      }
+    }
+  }
+
+  renderer.render(scene, camera);
+}
+
+// Ajusta tela ao redimensionar janela
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
 
 startBtn.addEventListener('click', () => {
   resetGame();
@@ -211,5 +260,4 @@ startBtn.addEventListener('click', () => {
   gameRunning = true;
 });
 
-// Inicia loop visual
-gameLoop();
+animate();
