@@ -2,24 +2,26 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>Desvie dos Meteoros</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Cyber Runner 3D</title>
   <link rel="stylesheet" href="style.css">
+  <!-- Carrega o motor 3D Three.js -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 </head>
 <body>
 
   <div id="hud">
     <span>Pontos: <span id="score">0</span></span>
-    <span>Recorde: <span id="highScore">0</span></span>
+    <span>Moedas: <span id="coins">0</span></span>
   </div>
 
-  <div id="gameContainer">
-    <canvas id="gameCanvas"></canvas>
-    <div id="overlay">
-      <h1 id="title">DESVIE DOS METEOROS</h1>
-      <p id="instructions">Use as <b>Setas (← →)</b> ou <b>A / D</b> no PC.<br>No celular, toque nos lados da tela.</p>
-      <button id="startBtn">JOGAR</button>
-    </div>
+  <div id="overlay">
+    <h1 id="title">CYBER RUNNER 3D</h1>
+    <p id="instructions">
+      <b>PC:</b> Setas (← →) ou A / D para mudar de pista, Espaço / ↑ para pular.<br>
+      <b>Celular:</b> Deslize o dedo para os lados ou para cima.
+    </p>
+    <button id="startBtn">CORRER</button>
   </div>
 
   <script src="script.js"></script>
