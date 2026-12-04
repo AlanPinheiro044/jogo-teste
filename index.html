@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Cyber Runner 3D</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+    body { overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #0b0c10; }
+    #hud {
+      position: absolute; top: 20px; left: 20px; right: 20px;
+      display: flex; justify-content: space-between;
+      color: #66fcf1; font-size: 22px; font-weight: bold;
+      text-shadow: 0 2px 6px rgba(0,0,0,0.8); z-index: 10; pointer-events: none;
+    }
+    #overlay {
+      position: absolute; inset: 0; background: rgba(11, 12, 16, 0.85);
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      text-align: center; color: white; padding: 20px; z-index: 20;
+    }
+    h1 { font-size: 36px; color: #66fcf1; margin-bottom: 15px; text-shadow: 0 0 15px rgba(102, 252, 241, 0.6); }
+    p { font-size: 16px; color: #c5c6c7; margin-bottom: 30px; line-height: 1.6; }
+    button {
+      background-color: #45a29e; color: #0b0c10; border: none; padding: 15px 40px;
+      font-size: 20px; font-weight: bold; border-radius: 30px; cursor: pointer;
+    }
+    button:hover { background-color: #66fcf1; }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+  <div id="hud">
+    <span>Pontos: <span id="score">0</span></span>
+    <span>Moedas: <span id="coins">0</span></span>
+  </div>
+
+  <div id="overlay">
+    <h1 id="title">CYBER RUNNER 3D</h1>
+    <p id="instructions">
+      <b>PC:</b> Setas (← →) ou A / D para mudar de pista, Espaço / ↑ para pular.<br>
+      <b>Celular:</b> Deslize o dedo para os lados ou para cima.
+    </p>
+    <button id="startBtn">CORRER</button>
+  </div>
+
+  <script>
+    window.addEventListener('DOMContentLoaded', () => {
+      if (typeof THREE === 'undefined') {
+        alert('Erro: Não foi possível carregar o motor 3D. Verifique sua conexão com a internet.');
+        return;
+      }
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x0b0c10);
+      scene.fog = new THREE.Fog(0x0b0c10, 15, 65);
+
+      const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+      camera.position.set(0, 4.5, 7);
+      camera.lookAt(0, 1, -5);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      document.body.appendChild(renderer.domElement);
+
+      scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+      const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+      dirLight.position.set(5, 15, 10);
+      scene.add(dirLight);
+
+      const ground = new THREE.Mesh(
+        new THREE.PlaneGeometry(12, 200),
+        new THREE.MeshStandardMaterial({ color: 0x1f2833 })
+      );
+      ground.rotation.x = -Math.PI / 2;
+      ground.position.z = -80;
+      scene.add(ground);
+
+      const lanePositions = [-2.5, 0, 2.5];
+      [-1.25, 1.25].forEach(xPos => {
+        const line = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.15, 200),
+          new THREE.MeshBasicMaterial({ color: 0x45a29e })
+        );
+        line.rotation.x = -Math.PI / 2;
+        line.position.set(xPos, 0.01, -80);
+        scene.add(line);
+      });
+
+      const player = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1.6, 1),
+        new THREE.MeshStandardMaterial({ color: 0x66fcf1 })
+      );
+      player.position.set(0, 0.8, 0);
+      scene.add(player);
+
+      let gameRunning = false;
+      let currentLane = 1;
+      let velocityY = 0;
+      let isJumping = false;
+      const gravity = -0.025;
+      let speed = 0.4;
+      let score = 0;
+      let coins = 0;
+      let obstacles = [];
+      let coinItems = [];
+      let spawnTimer = 0;
+
+      const overlay = document.getElementById('overlay');
+      const startBtn = document.getElementById('startBtn');
+      const scoreEl = document.getElementById('score');
+      const coinsEl = document.getElementById('coins');
+      const titleEl = document.getElementById('title');
+      const instructionsEl = document.getElementById('instructions');
+
+      function moveLeft() { if (currentLane > 0) currentLane--; }
+      function moveRight() { if (currentLane < 2) currentLane++; }
+      function jump() { if (!isJumping && gameRunning) { velocityY = 0.42; isJumping = true; } }
+
+      document.addEventListener('keydown', (e) => {
+        if (!gameRunning) return;
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') moveLeft();
+        if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') moveRight();
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W' || e.key === ' ') jump();
+      });
+
+      let touchStartX = 0, touchStartY = 0;
+      document.addEventListener('touchstart', (e) => {
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+      });
+      document.addEventListener('touchend', (e) => {
+        if (!gameRunning) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        if (Math.abs(dx) > Math.abs(dy)) {
+          if (dx > 30) moveRight();
+          else if (dx < -30) moveLeft();
+        } else if (dy < -30) {
+          jump();
+        }
+      });
+
+      function spawnRow() {
+        const safeLane = Math.floor(Math.random() * 3);
+        for (let i = 0; i < 3; i++) {
+          if (i === safeLane) {
+            if (Math.random() > 0.3) {
+              const coin = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.4, 0.4, 0.15, 16),
+                new THREE.MeshStandardMaterial({ color: 0xffd700, emissive: 0xaa7700 })
+              );
+              coin.rotation.x = Math.PI / 2;
+              coin.position.set(lanePositions[i], 1, -60);
+              scene.add(coin);
+              coinItems.push(coin);
+            }
+          } else if (Math.random() > 0.35) {
+            const isTrain = Math.random() > 0.5;
+            const height = isTrain ? 2.4 : 1.1;
+            const obs = new THREE.Mesh(
+              new THREE.BoxGeometry(1.7, height, isTrain ? 5 : 1.2),
+              new THREE.MeshStandardMaterial({ color: isTrain ? 0xff4c4c : 0xff9f1c })
+            );
+            obs.position.set(lanePositions[i], height / 2, -60);
+            scene.add(obs);
+            obstacles.push(obs);
+          }
+        }
+      }
+
+      function resetGame() {
+        obstacles.forEach(o => scene.remove(o));
+        coinItems.forEach(c => scene.remove(c));
+        obstacles = [];
+        coinItems = [];
+        currentLane = 1;
+        player.position.set(0, 0.8, 0);
+        velocityY = 0;
+        isJumping = false;
+        speed = 0.4;
+        score = 0;
+        coins = 0;
+        spawnTimer = 0;
+        scoreEl.textContent = '0';
+        coinsEl.textContent = '0';
+      }
+
+      function gameOver() {
+        gameRunning = false;
+        titleEl.textContent = 'BATEU!';
+        instructionsEl.innerHTML = `Distância: <b>${Math.floor(score)}m</b> | Moedas: <b>${coins}</b>`;
+        startBtn.textContent = 'JOGAR NOVAMENTE';
+        overlay.style.display = 'flex';
+      }
+
+      function animate() {
+        requestAnimationFrame(animate);
+        if (gameRunning) {
+          player.position.x += (lanePositions[currentLane] - player.position.x) * 0.2;
+          if (isJumping) {
+            player.position.y += velocityY;
+            velocityY += gravity;
+            if (player.position.y <= 0.8) {
+              player.position.y = 0.8;
+              isJumping = false;
+              velocityY = 0;
+            }
+          }
+
+          score += speed * 0.5;
+          speed += 0.0001;
+          scoreEl.textContent = Math.floor(score);
+
+          spawnTimer += speed;
+          if (spawnTimer > 14) {
+            spawnRow();
+            spawnTimer = 0;
+          }
+
+          const playerBox = new THREE.Box3().setFromObject(player);
+          playerBox.expandByScalar(-0.15);
+
+          for (let i = obstacles.length - 1; i >= 0; i--) {
+            const obs = obstacles[i];
+            obs.position.z += speed;
+            if (playerBox.intersectsBox(new THREE.Box3().setFromObject(obs))) {
+              gameOver();
+            }
+            if (obs.position.z > 12) {
+              scene.remove(obs);
+              obstacles.splice(i, 1);
+            }
+          }
+
+          for (let i = coinItems.length - 1; i >= 0; i--) {
+            const coin = coinItems[i];
+            coin.position.z += speed;
+            coin.rotation.z += 0.08;
+            if (playerBox.intersectsBox(new THREE.Box3().setFromObject(coin))) {
+              coins++;
+              coinsEl.textContent = coins;
+              scene.remove(coin);
+              coinItems.splice(i, 1);
+              continue;
+            }
+            if (coin.position.z > 12) {
+              scene.remove(coin);
+              coinItems.splice(i, 1);
+            }
+          }
+        }
+        renderer.render(scene, camera);
+      }
+
+      window.addEventListener('resize', () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      });
+
+      startBtn.addEventListener('click', () => {
+        resetGame();
+        overlay.style.display = 'none';
+        gameRunning = true;
+      });
+
+      animate();
+    });
+  </script>
+</body>
+</html>
